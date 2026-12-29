@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+    <title>SmartServe Staff Dashboard</title>
+
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f0f3f8;
+            color: #172033;
+        }
+
+        header {
+            background: #101b45;
+            color: white;
+            padding: 22px 30px;
+        }
+
+        header h2 {
+            margin: 0;
+            color: #40e0d0;
+        }
+
+        main {
+            display: grid;
+            grid-template-columns: 340px 1fr;
+            gap: 20px;
+            padding: 20px;
+        }
+
+        .panel {
+            background: white;
+            padding: 20px;
+            border-radius: 16px;
+            box-shadow: 0 4px 18px #0001;
+        }
+
+        select, textarea, button {
+            font: inherit;
+            border-radius: 10px;
+            padding: 10px;
+        }
+
+        select, textarea {
+            border: 1px solid #d8dce5;
+            width: 100%;
+            margin-bottom: 10px;
+        }
+
+        button {
+            background: #101b45;
+            color: white;
+            border: none;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: .5;
+            cursor: not-allowed;
+        }
+
+        .conversation {
+            display: block;
+            width: 100%;
+            text-align: right;
+            margin: 10px 0;
+            background: #f1f4f8;
+            color: #172033;
+            border-right: 4px solid #18b8ac;
+        }
+
+        .waiting_human {
+            border-right-color: #e79b16;
+            background: #fff4d8;
+        }
+
+        .summary {
+            background: #e8fffc;
+            padding: 14px;
+            border-radius: 12px;
+            white-space: pre-wrap;
+        }
+
+        #messages {
+            height: 360px;
+            overflow-y: auto;
+            padding: 10px;
+            background: #f4f6fa;
+            margin: 15px 0;
+            border-radius: 12px;
+        }
+
+        .message {
+            padding: 12px;
+            margin: 8px 0;
+            border-radius: 10px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            background: white;
+        }
+
+        .staff { background: #d4fff5; }
+
+        .user {
+            background: #101b45;
+            color: white;
+        }
+
+        #notice { color: #b15e00; }
+
+        @media (max-width: 750px) {
+            main { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <h2>SmartServe AI</h2>
+    <p>لوحة فريق دعم العملاء</p>
+</header>
+
+<main>
+
+    <section class="panel">
+        <h3>المحادثات</h3>
+
+        <select id="statusFilter">
+            <option value="">جميع الحالات</option>
+            <option value="waiting_human">بانتظار موظف</option>
+            <option value="human">مع موظف</option>
+            <option value="bot">مع المساعد الذكي</option>
+            <option value="closed">مغلقة</option>
+        </select>
+
+        <select id="channelFilter">
+            <option value="">جميع القنوات</option>
+            <option value="web">Website</option>
+            <option value="telegram">Telegram</option>
+        </select>
+
+        <div id="conversations"></div>
+    </section>
+
+    <section class="panel">
+
+        <h3 id="title">اختاري محادثة</h3>
+
+        <div class="summary" id="summary">
+            سيظهر ملخص المحادثة هنا.
+        </div>
+
+        <div id="messages"></div>
+
+        <textarea id="reply"
+                  placeholder="اكتب رد الموظف..."
+                  rows="3"></textarea>
+
+        <button id="send" disabled>إرسال الرد</button>
+
+        <button id="release" disabled>
+            إعادة للـ Agent
+        </button>
+
+        <p id="notice"></p>
+
+    </section>
+
+</main>
+
+<script>
+    let selected = null;
+    let refreshing = false;
+
+    const el = id => document.getElementById(id);
+
+    const labels = {
+        bot: "المساعد الذكي",
+        waiting_human: "بانتظار موظف",
+        human: "مع موظف",
+        closed: "مغلقة"
+    };
+
+    async function api(url, options = {}) {
+        const response = await fetch(url, {
+            ...options,
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/json"
+            }
+        });
+
+        if (!response.ok) {
+            throw new Error("تعذر تنفيذ الطلب");
+        }
+
+        return response.json();
+    }
+
+    async function loadConversations() {
+        const data = await api("/api/conversations");
+
+        const status = el("statusFilter").value;
+        const channel = el("channelFilter").value;
+
+        const list = el("conversations");
+        list.replaceChildren();
+
+        data.filter(c =>
+            (!status || c.status === status) &&
+            (!channel || c.channel === channel)
+        ).forEach(c => {
+
+            const button = document.createElement("button");
+
+            button.className = "conversation " + c.status;
+
+            button.textContent =
+                c.channel + " | " +
+                labels[c.status] + "\n" +
+                (c.last_message || "").slice(0, 70);
+
+            button.onclick = async () => {
+                selected = c.id;
+                await refresh();
+            };
+
+            list.appendChild(button);
+        });
+    }
+
+    async function loadDetails() {
+        if (!selected) return;
+
+        const data = await api(
+            "/api/conversations/" +
+            encodeURIComponent(selected)
+        );
+
+        const c = data.conversation;
+
+        el("title").textContent =
+            c.channel + " — " + labels[c.status];
+
+        el("summary").textContent =
+            c.summary || "لا يوجد ملخص بعد.";
+
+        const messages = el("messages");
+        messages.replaceChildren();
+
+        data.messages.forEach(m => {
+            const div = document.createElement("div");
+
+            div.className = "message " + m.role;
+            div.textContent = m.role + ": " + m.content;
+
+            messages.appendChild(div);
+        });
+
+        messages.scrollTop = messages.scrollHeight;
+
+        const active =
+            ["waiting_human", "human"].includes(c.status);
+
+        el("send").disabled = !active;
+        el("release").disabled = !active;
+    }
+
+    async function refresh() {
+        if (refreshing) return;
+        refreshing = true;
+
+        try {
+            await loadConversations();
+            await loadDetails();
+        } catch (error) {
+            el("notice").textContent = error.message;
+        } finally {
+            refreshing = false;
+        }
+    }
+
+    el("send").onclick = async () => {
+        const text = el("reply").value.trim();
+        if (!selected || !text) return;
+
+        try {
+            await api(
+                "/api/conversations/" +
+                encodeURIComponent(selected) +
+                "/reply",
+                {
+                    method: "POST",
+                    body: JSON.stringify({text})
+                }
+            );
+
+            el("reply").value = "";
+            el("notice").textContent = "تم حفظ رد الموظف.";
+            await refresh();
+
+        } catch (error) {
+            el("notice").textContent = error.message;
+        }
+    };
+
+    el("release").onclick = async () => {
+        if (!selected) return;
+
+        try {
+            await api(
+                "/api/conversations/" +
+                encodeURIComponent(selected) +
+                "/release",
+                {method: "POST"}
+            );
+
+            el("notice").textContent =
+                "تمت إعادة المحادثة للمساعد.";
+
+            await refresh();
+
+        } catch (error) {
+            el("notice").textContent = error.message;
+        }
+    };
+
+    el("statusFilter").onchange = refresh;
+    el("channelFilter").onchange = refresh;
+
+    refresh();
+    setInterval(refresh, 4000);
+</script>
+
+</body>
+</html>

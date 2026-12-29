@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+.rag_index/
+.streamlit/secrets.toml
+.pytest_cache/
+*.log
+connect_*.py
